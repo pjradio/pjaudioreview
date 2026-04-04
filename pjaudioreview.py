@@ -2,6 +2,7 @@
 """Analyze audio levels in H264/H265 MP4 files."""
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -127,21 +128,31 @@ def analyze_audio(filepath):
 
     frames = parse_frame_stats(result.stdout)
 
-    # Find lowest RMS frame and peak frame
+    # Find lowest RMS frame, peak frame, and speech-only average
+    SPEECH_THRESHOLD_DBFS = -40.0  # frames louder than this are likely speech
     lowest_level = None
     lowest_time = None
     peak_level = None
     peak_time = None
+    speech_linear_sum = 0.0
+    speech_frame_count = 0
 
     for pts_time, rms, peak in frames:
         if rms is not None:
             if lowest_level is None or rms < lowest_level:
                 lowest_level = rms
                 lowest_time = pts_time
+            if rms > SPEECH_THRESHOLD_DBFS:
+                speech_linear_sum += 10 ** (rms / 10)
+                speech_frame_count += 1
         if peak is not None:
             if peak_level is None or peak > peak_level:
                 peak_level = peak
                 peak_time = pts_time
+
+    speech_avg_dbfs = None
+    if speech_frame_count > 0:
+        speech_avg_dbfs = 10 * math.log10(speech_linear_sum / speech_frame_count)
 
     # Print results
     print(f"\nAudio Analysis: {filepath}")
@@ -157,6 +168,11 @@ def analyze_audio(filepath):
         print(f"  Lowest level:   (silent/unavailable)")
 
     print(f"  Average level:  {mean_volume:>8.2f} dBFS")
+
+    if speech_avg_dbfs is not None:
+        print(f"  Speech average: {speech_avg_dbfs:>8.2f} dBFS  ({speech_frame_count} frames > {SPEECH_THRESHOLD_DBFS:.0f} dBFS)")
+    else:
+        print(f"  Speech average: (no frames above {SPEECH_THRESHOLD_DBFS:.0f} dBFS detected)")
 
     if peak_level is not None:
         print(f"  Peak level:     {peak_level:>8.2f} dBFS  at {format_timecode(peak_time)}")
